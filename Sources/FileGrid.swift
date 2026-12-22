@@ -22,7 +22,7 @@ struct FileGrid: NSViewRepresentable {
         grid.isSelectable = true
         grid.allowsMultipleSelection = true
         grid.backgroundColors = [.clear]
-        grid.register(GridItem.self, forItemWithIdentifier: GridItem.id)
+        grid.register(FileCell.self, forItemWithIdentifier: FileCell.id)
         grid.dataSource = context.coordinator
         grid.delegate = context.coordinator
         grid.registerForDraggedTypes([.fileURL])
@@ -77,8 +77,8 @@ struct FileGrid: NSViewRepresentable {
         func collectionView(_ view: NSCollectionView, numberOfItemsInSection section: Int) -> Int { return shown.count }
 
         func collectionView(_ view: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
-            let cell = view.makeItem(withIdentifier: GridItem.id, for: path)
-            if let cell = cell as? GridItem, shown.indices.contains(path.item) {
+            let cell = view.makeItem(withIdentifier: FileCell.id, for: path)
+            if let cell = cell as? FileCell, shown.indices.contains(path.item) {
                 let item = shown[path.item]
                 cell.show(item, side: side, dimmed: isDimmed(item))
             }
@@ -119,8 +119,8 @@ struct FileGrid: NSViewRepresentable {
     }
 }
 
-final class GridItem: NSCollectionViewItem {
-    static let id = NSUserInterfaceItemIdentifier("GridItem")
+final class FileCell: NSCollectionViewItem {
+    static let id = NSUserInterfaceItemIdentifier("FileCell")
     private var path = ""
     private var pictureSide: NSLayoutConstraint?
 
