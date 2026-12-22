@@ -345,6 +345,9 @@ enum Thumbnails {
         let request = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: side, height: side),
                                                    scale: NSScreen.main?.backingScaleFactor ?? 2,
                                                    representationTypes: .thumbnail)
+        // Documents get a page edge, or a white page would vanish on the white background.
+        let kind = FileKind.of(item.name)
+        request.iconMode = kind != .images && kind != .videos
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { result, _ in
             guard let image = result?.nsImage else { return }
             DispatchQueue.main.async {

@@ -15,9 +15,14 @@ struct ExplorerWindow: View {
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 720, minHeight: 420)
         .focusedSceneObject(browser)
-        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-        .onReceive(NotificationCenter.default.publisher(for: .openFolders)) { note in
-            for url in note.object as? [URL] ?? [] { browser.newTab(.folder(url)) }
+        .onReceive(Library.shared.$waiting) { _ in
+            // The value is published just before it is set, so look a moment later.
+            DispatchQueue.main.async {
+                let folders = Library.shared.waiting
+                guard !folders.isEmpty else { return }
+                Library.shared.waiting = []
+                for url in folders { browser.newTab(.folder(url)) }
+            }
         }
         .sheet(isPresented: Binding(get: { browser.properties != nil }, set: { if !$0 { browser.properties = nil } })) {
             PropertiesView(items: browser.properties ?? []) { browser.properties = nil }

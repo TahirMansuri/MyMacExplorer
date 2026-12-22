@@ -9,6 +9,7 @@ struct ExplorerApp: App {
         WindowGroup {
             ExplorerWindow()
         }
+        .handlesExternalEvents(matching: [])        // folders open as tabs, not as new windows
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1080, height: 680)
         .commands { ExplorerCommands() }
@@ -22,7 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Folders dropped on the app's Dock icon.
     func application(_ application: NSApplication, open urls: [URL]) {
-        NotificationCenter.default.post(name: .openFolders, object: urls.filter { FileOps.isPlainFolder($0) })
+        let folders = urls.filter { FileOps.isPlainFolder($0) }
+        MainActor.assumeIsolated { Library.shared.waiting += folders }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }

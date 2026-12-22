@@ -18,10 +18,13 @@ A file manager for macOS that works the way Windows users expect, with C and D d
 - **C and D drives:** two folders in your home folder, shown as drives with their used and free space
 - **Protected drives:** Finder cannot delete, move or rename the C and D folders by accident
 - **Cut and paste** files, with folders always listed first
+- **Icons or a list**, with thumbnails of pictures, videos and documents, and a preview pane
 - **Tabs, an address bar and a folder tree.** Type `C:\Projects` or `~/Downloads` to go there
 - **Right-click** for New Folder, New Text File, Rename, Compress and Properties
 - **Tidy Up** sorts loose files into Images, Documents, Videos and so on, and shows the list first
-- **Careful with your files:** Delete moves to the Trash, nothing is overwritten without asking, and changes can be undone
+- **The Trash in the app**, with Put Back and Empty Trash
+- **Eject** USB drives, and see how far a copy to them has got
+- **Careful with your files:** Delete moves to the Trash, only Empty Trash deletes for good, nothing is overwritten without asking, and changes can be undone
 
 ## Keys
 
@@ -36,7 +39,13 @@ A file manager for macOS that works the way Windows users expect, with C and D d
 | <kbd>⌘</kbd><kbd>T</kbd> / <kbd>⌘</kbd><kbd>W</kbd> | New tab / close tab |
 | <kbd>Space</kbd> | Quick Look |
 
-## Build
+## Install
+
+Download `MyMacExplorer.dmg` from the [latest release](../../releases/latest), open it, and drag the app onto **Applications**. The app is not notarized by Apple, so macOS blocks it the first time. Allow it in **System Settings > Privacy & Security > Open Anyway**.
+
+macOS shows the Trash only to apps with **Full Disk Access**, in **System Settings > Privacy & Security**. This is optional. Everything else works without it.
+
+## Build it yourself
 
 You need macOS 14 or later and Apple's Command Line Tools (`xcode-select --install`).
 
@@ -46,7 +55,7 @@ cd MyMacExplorer
 bash build.sh
 ```
 
-The script creates `MyMacExplorer.dmg` and opens it. Drag the app onto **Applications**. The app is not notarized by Apple, so on another Mac you have to allow it in **System Settings > Privacy & Security > Open Anyway**.
+The script creates `MyMacExplorer.dmg` and opens it. Drag the app onto **Applications**.
 
 ## Developer
 

@@ -2,6 +2,13 @@ A file manager for macOS that works the way Windows users expect, with C and D d
 
 > This is an early version. Keep a backup of important files.
 
+### New in 0.2
+
+- Medium, large and extra large icons, with thumbnails
+- A preview pane
+- The Trash inside the app, with Put Back and Empty Trash
+- Eject USB drives, and see the progress of long copies
+
 ### Install
 
 1. Download `MyMacExplorer.dmg` below and open it.

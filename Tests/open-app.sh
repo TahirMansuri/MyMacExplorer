@@ -86,8 +86,14 @@ press 'key code 51'
 press 'keystroke "letter"'
 press 'key code 51 using command down'
 gone "delete" "$HOME/C/Projects/Letter.txt"
-open -a "$APP" "$HOME/.Trash"
+quit
+open -a "$APP" "$HOME/.Trash"; sleep 4; place
+COUNT=$(osascript -e 'tell application "System Events" to count windows of process "MyMacExplorer"')
+if [ "$COUNT" = 1 ]; then echo "ok    a folder opens in one window"; else echo "FAIL  a folder opened $COUNT windows"; BAD=1; fi
+press 'keystroke "letter"'
 picture 13-trash
+mouse click 798 $((60 + 40 + 45 + 19))
+expect "Put Back works after the app was closed" "$HOME/C/Projects/Letter.txt"
 ls -lde "$HOME/C" "$HOME/D"
 # What Finder does when it is told to delete C.
 osascript -e 'with timeout of 8 seconds' -e 'tell application "Finder" to delete (POSIX file "'"$HOME"'/C" as alias)' -e 'end timeout' || true

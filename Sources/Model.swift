@@ -109,6 +109,7 @@ final class Library: ObservableObject {
     }
     @Published var viewMode: ViewMode { didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "viewMode") } }
     @Published var showPreview: Bool { didSet { UserDefaults.standard.set(showPreview, forKey: "showPreview") } }
+    @Published var waiting: [URL] = []          // folders to open in the next window that looks
     @Published private(set) var used: [String: Int64] = [:]     // by drive path
     @Published private(set) var disks: [Disk] = []
 
@@ -288,7 +289,6 @@ enum Clipboard {
 extension Notification.Name {
     static let clipboardChanged = Notification.Name("clipboardChanged")
     static let filesChanged = Notification.Name("filesChanged")
-    static let openFolders = Notification.Name("openFolders")
 }
 
 // MARK: - Trash
