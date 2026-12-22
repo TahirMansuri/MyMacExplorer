@@ -21,13 +21,14 @@ struct FileTable: NSViewRepresentable {
             column.minWidth = 60
             column.sortDescriptorPrototype = NSSortDescriptor(key: key.rawValue, ascending: key == .name || key == .kind || key == .folder)
             if key == .size { column.headerCell.alignment = .right }
+            column.isHidden = key == .folder
             table.addTableColumn(column)
         }
         table.style = .fullWidth
         table.rowHeight = 28
         table.allowsMultipleSelection = true
         table.allowsColumnReordering = false
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.columnAutoresizingStyle = .noColumnAutoresizing
         table.intercellSpacing = NSSize(width: 10, height: 0)
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
@@ -46,6 +47,7 @@ struct FileTable: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         table.backgroundColor = .clear
+        context.coordinator.followWidth(of: scroll)
         return scroll
     }
 
@@ -62,6 +64,7 @@ struct FileTable: NSViewRepresentable {
         private var editing: FileItem?
         private var cancelled = false
         private var observer: NSObjectProtocol?
+        private var widthObserver: NSObjectProtocol?
 
         init(tab: BrowserTab, browser: Browser) {
             self.tab = tab
@@ -73,7 +76,27 @@ struct FileTable: NSViewRepresentable {
             }
         }
 
-        deinit { if let observer = observer { NotificationCenter.default.removeObserver(observer) } }
+        deinit {
+            for item in [observer, widthObserver].compactMap({ $0 }) { NotificationCenter.default.removeObserver(item) }
+        }
+
+        func followWidth(of scroll: NSScrollView) {
+            scroll.contentView.postsFrameChangedNotifications = true
+            widthObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.fitNameColumn() }
+            }
+        }
+
+        /// The name gets the room that the other columns leave.
+        private func fitNameColumn() {
+            guard let table = table, let space = table.enclosingScrollView?.contentView.bounds.width, space > 0 else { return }
+            let columns = table.tableColumns.filter { !$0.isHidden }
+            guard let name = columns.first else { return }
+            let others = columns.dropFirst().reduce(0) { $0 + $1.width }
+            let gaps = CGFloat(columns.count) * table.intercellSpacing.width
+            name.width = max(200, space - others - gaps - 4)
+        }
 
         private func refreshRows() {
             guard editing == nil, let table = table else { return }
@@ -91,7 +114,11 @@ struct FileTable: NSViewRepresentable {
         func update() {
             guard let table = table, editing == nil else { return }
             isUpdating = true
-            table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(SortKey.folder.rawValue))?.isHidden = !tab.isSearching
+            let folderColumn = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(SortKey.folder.rawValue))
+            if folderColumn?.isHidden != !tab.isSearching {
+                folderColumn?.isHidden = !tab.isSearching
+                fitNameColumn()
+            }
             let order = [NSSortDescriptor(key: tab.sort.key.rawValue, ascending: tab.sort.ascending)]
             if table.sortDescriptors != order { table.sortDescriptors = order }
             let isNew = shown != tab.items
@@ -408,6 +435,15 @@ final class ExplorerTable: NSTableView, NSMenuItemValidation {
             selectRowIndexes([row], byExtendingSelection: false)
         }
         return coordinator?.menu(forRow: row)
+    }
+
+    /// The keyboard goes to the list as soon as a folder opens.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let window = self.window, !(window.firstResponder is NSTextView) else { return }
+            window.makeFirstResponder(self)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

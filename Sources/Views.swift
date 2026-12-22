@@ -39,7 +39,7 @@ struct BrowserPane: View {
             Divider()
             HSplitView {
                 SidePanel(tab: tab, browser: browser)
-                    .frame(minWidth: 170, idealWidth: 210, maxWidth: 380)
+                    .frame(minWidth: 170, idealWidth: 200, maxWidth: 250)
                 Group {
                     if tab.location == .home { HomeView(browser: browser, tab: tab) } else { FolderView(browser: browser, tab: tab) }
                 }
