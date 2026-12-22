@@ -1,0 +1,63 @@
+name: Build and release
+
+# Every push is built and checked. Publishing a release on GitHub also builds its tag and
+# attaches MyMacExplorer.dmg. To attach it again, use "Run workflow" and give the tag.
+on:
+  push:
+    branches: ["**"]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of an existing release, such as v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG && format('refs/tags/{0}', env.TAG) || github.ref }}
+      - name: Test the file operations
+        run: |
+          xcrun swiftc -swift-version 5 -suppress-warnings -target arm64-apple-macos14.0 \
+            Sources/FileOps.swift Sources/Paths.swift Sources/Tidy.swift Tests/main.swift -o "$RUNNER_TEMP/tests"
+          "$RUNNER_TEMP/tests"
+      - name: Build
+        run: bash build.sh
+      - name: Check the installer
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" MyMacExplorer.dmg
+          APP="$RUNNER_TEMP/dmg/MyMacExplorer.app"
+          codesign --verify --strict "$APP"
+          lipo "$APP/Contents/MacOS/MyMacExplorer" -verify_arch arm64 x86_64
+          plutil -lint "$APP/Contents/Info.plist"
+          cp -R "$APP" "$RUNNER_TEMP/"
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+      - name: Open the app
+        run: bash Tests/open-app.sh "$RUNNER_TEMP/MyMacExplorer.app" "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+      - name: Attach to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" MyMacExplorer.dmg --clobber
+          # Add the notes only if none were written.
+          if [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
+            gh release edit "$TAG" --notes-file docs/release-notes.md
+          fi
