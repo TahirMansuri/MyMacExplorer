@@ -20,3 +20,9 @@ picture 3-folder
 pkill -x MyMacExplorer || true
 find "$HOME/Library/Logs/DiagnosticReports" -name 'MyMacExplorer*' -exec cp {} "$OUT/" \; 2>/dev/null || true
 echo "The app opened and stayed open."
+# Small copies in the log, for looking at the pictures without downloading them.
+for file in "$OUT"/*.png; do
+  sips -Z 1100 -s format jpeg -s formatOptions 45 "$file" --out /tmp/small.jpg >/dev/null
+  echo "PICTURE $(basename "$file") $(base64 -i /tmp/small.jpg | tr -d '\n' | fold -w 4000 | sed 's/^/PART /' | wc -l)"
+  base64 -i /tmp/small.jpg | tr -d '\n' | fold -w 4000 | sed 's/^/PART /'; echo; echo "PICTURE-END"
+done
