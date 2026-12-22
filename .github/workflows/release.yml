@@ -21,7 +21,7 @@ env:
 
 jobs:
   release:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +29,7 @@ jobs:
           ref: ${{ env.TAG && format('refs/tags/{0}', env.TAG) || github.ref }}
       - name: Test the file operations
         run: |
-          xcrun swiftc -swift-version 5 -suppress-warnings -target arm64-apple-macos14.0 \
+          xcrun swiftc -swift-version 5 -suppress-warnings -target "$(uname -m)-apple-macos14.0" \
             Sources/FileOps.swift Sources/Paths.swift Sources/Tidy.swift Tests/main.swift -o "$RUNNER_TEMP/tests"
           "$RUNNER_TEMP/tests"
       - name: Build
