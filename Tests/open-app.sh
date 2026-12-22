@@ -49,6 +49,11 @@ press 'keystroke "Music"'
 press 'key code 36'
 expect "a new folder can be named straight away" "$HOME/D/Music"
 picture 6-end
+ls -lde "$HOME/C" "$HOME/D"
+# What Finder does when it is told to delete C.
+osascript -e 'with timeout of 8 seconds' -e 'tell application "Finder" to delete (POSIX file "'"$HOME"'/C" as alias)' -e 'end timeout' || true
+screencapture -x "$OUT/7-finder.png" || true
+expect "Finder does not delete C" "$HOME/C/Memo.txt"
 pkill -x MyMacExplorer || true
 find "$HOME/Library/Logs/DiagnosticReports" -name 'MyMacExplorer*' -exec cp {} "$OUT/" \; 2>/dev/null || true
 if [ "$BAD" = 0 ]; then echo "The app opened and stayed open."; fi

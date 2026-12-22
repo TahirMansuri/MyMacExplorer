@@ -16,6 +16,7 @@ A file manager for macOS that works the way Windows users expect, with C and D d
 ## Features
 
 - **C and D drives:** two folders in your home folder, shown as drives with their used and free space
+- **Protected drives:** Finder cannot delete, move or rename the C and D folders by accident
 - **Cut and paste** files, with folders always listed first
 - **Tabs, an address bar and a folder tree.** Type `C:\Projects` or `~/Downloads` to go there
 - **Right-click** for New Folder, New Text File, Rename, Compress and Properties

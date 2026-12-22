@@ -110,6 +110,20 @@ do {    // paths
     let sys = Paths.crumbs(for: .folder(URL(fileURLWithPath: "/Library/Fonts")), drives: drives, userHome: "/Users/t")
     check(sys.map { $0.title } == ["This Mac", "Mac disk", "Library", "Fonts"], "crumbs on the Mac disk")
 }
+do {    // protection
+    let t = freshFolder(), c = t.appendingPathComponent("C")
+    let inside = write("x", c.appendingPathComponent("x.txt"))
+    check(FileOps.setProtected(c, true) == nil && FileOps.isProtected(c), "protect a drive folder")
+    check(!FileOps.trash([c]).problems.isEmpty && FileOps.exists(c), "a protected folder cannot go to the Trash")
+    check((try? files.removeItem(at: c)) == nil && FileOps.exists(c), "or be deleted outright")
+    write("x", inside)
+    check(!FileOps.rename(c, to: "Z").problems.isEmpty && FileOps.exists(c), "or be renamed")
+    let sub = FileOps.newFolder("sub", in: c).results[0]
+    check(FileOps.transfer([inside], to: sub, move: true) { _ in .skip }.problems.isEmpty
+          && FileOps.trash([sub]).problems.isEmpty, "everything inside it still works")
+    check(FileOps.setProtected(c, false) == nil && !FileOps.isProtected(c) && FileOps.trash([c]).problems.isEmpty,
+          "without protection it can be deleted")
+}
 do {    // sizes
     let t = freshFolder(); write(String(repeating: "x", count: 10_000), t.appendingPathComponent("a/b.txt"))
     let total = FileOps.measure(t)

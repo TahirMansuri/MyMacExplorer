@@ -267,6 +267,36 @@ enum FileOps {
         return problems
     }
 
+    // MARK: Protection
+
+    /// The rule that macOS puts on Documents and Desktop. The folder itself cannot be deleted,
+    /// moved or renamed; everything inside it can still be changed.
+    private static let rule = "group:everyone deny delete"
+
+    private static func output(_ tool: String, _ arguments: [String]) -> (ok: Bool, text: String) {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return (false, error.localizedDescription) }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus == 0, String(decoding: data, as: UTF8.self))
+    }
+
+    static func isProtected(_ url: URL) -> Bool {
+        return output("/bin/ls", ["-lde", url.path]).text.contains(rule)
+    }
+
+    /// Returns what went wrong, if anything did.
+    @discardableResult
+    static func setProtected(_ url: URL, _ on: Bool) -> String? {
+        guard isPlainFolder(url), isProtected(url) != on else { return nil }
+        let result = output("/bin/chmod", [on ? "+a" : "-a", rule, url.path])
+        return result.ok ? nil : result.text
+    }
+
     // MARK: Sizes
 
     struct Total: Equatable {

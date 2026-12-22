@@ -7,6 +7,7 @@ struct Drive: Codable, Equatable, Identifiable {
     var letter: String
     var label: String
     var path: String
+    var unprotected: Bool?      // true when the user has switched the protection off
 
     var id: String { return letter }
     var title: String { return "\(label) (\(letter):)" }

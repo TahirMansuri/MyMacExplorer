@@ -521,6 +521,9 @@ struct HomeView: View {
                 renaming = drive
             }
             Button("Use Another Folder…") { choose(drive) }
+            Toggle("Protect from Deletion", isOn: Binding(get: { drive.unprotected != true },
+                                                          set: { library.setProtected(drive, $0) }))
+                .disabled(!isThere)
             Divider()
             Button("Properties") { browser.properties = [FileItem(drive.url)] }.disabled(!isThere)
         }
@@ -532,10 +535,7 @@ struct HomeView: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.message = "Choose the folder to show as \(drive.letter):"
-        guard panel.runModal() == .OK, let url = panel.url,
-              let index = library.drives.firstIndex(where: { $0.id == drive.id }) else { return }
-        library.drives[index].path = url.standardizedFileURL.path
-        library.measure(force: true)
+        if panel.runModal() == .OK, let url = panel.url { library.use(url, for: drive) }
     }
 }
 

@@ -96,6 +96,29 @@ final class Library: ObservableObject {
         pins = store.stringArray(forKey: "pins") ?? []
         showHidden = store.bool(forKey: "showHidden")
         refreshDisks()
+        protectDrives()
+    }
+
+    /// Keeps Finder and other apps from deleting the C and D folders themselves.
+    private func protectDrives() {
+        let urls = drives.filter { $0.unprotected != true }.map { $0.url }
+        DispatchQueue.global(qos: .utility).async { for url in urls { FileOps.setProtected(url, true) } }
+    }
+
+    func setProtected(_ drive: Drive, _ on: Bool) {
+        guard let index = drives.firstIndex(where: { $0.id == drive.id }) else { return }
+        if let problem = FileOps.setProtected(drive.url, on) { return showProblems([problem]) }
+        drives[index].unprotected = on ? nil : true
+    }
+
+    /// Shows another folder as this drive.
+    func use(_ url: URL, for drive: Drive) {
+        guard let index = drives.firstIndex(where: { $0.id == drive.id }) else { return }
+        let old = drive.url
+        drives[index].path = url.standardizedFileURL.path
+        if !drives.contains(where: { $0.path == old.path }) { FileOps.setProtected(old, false) }
+        protectDrives()
+        measure(force: true)
     }
 
     private func save(_ value: [Drive], _ key: String) {
@@ -128,6 +151,7 @@ final class Library: ObservableObject {
             made.append(Drive(letter: letter, label: "Local Disk", path: url.path))
         }
         drives = made
+        protectDrives()
         measure()
         return problems
     }
