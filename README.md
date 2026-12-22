@@ -6,6 +6,8 @@
 
 A file manager for macOS that works the way Windows users expect, with C and D drives.
 
+<img src="docs/this-mac.jpg" width="820" alt="The This Mac page with C and D shown as drives, and the standard folders below">
+
 </div>
 
 > [!WARNING]
