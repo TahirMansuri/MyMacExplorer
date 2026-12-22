@@ -110,6 +110,20 @@ do {    // paths
     let sys = Paths.crumbs(for: .folder(URL(fileURLWithPath: "/Library/Fonts")), drives: drives, userHome: "/Users/t")
     check(sys.map { $0.title } == ["This Mac", "Mac disk", "Library", "Fonts"], "crumbs on the Mac disk")
 }
+do {    // put back
+    let t = freshFolder(), x = write("x", t.appendingPathComponent("deep/x.txt"))
+    let number = FileOps.fileNumber(x)
+    guard case .trashed(let original, let inTrash)? = FileOps.trash([x]).changes.first else { fatalError("not trashed") }
+    check(number != nil && FileOps.fileNumber(inTrash) == number, "an item is recognised in the Trash")
+    try! files.removeItem(at: t.appendingPathComponent("deep"))
+    check(FileOps.putBack([(inTrash, original)]).problems.isEmpty && read(x) == "x", "put back makes a missing folder again")
+    guard case .trashed(_, let second)? = FileOps.trash([x]).changes.first else { fatalError("not trashed") }
+    write("newer", x)
+    check(FileOps.putBack([(second, x)]).problems.isEmpty && read(x) == "newer"
+          && read(t.appendingPathComponent("deep/x (2).txt")) == "x", "put back never overwrites")
+    let trash = Paths.crumbs(for: .folder(URL(fileURLWithPath: "/Users/t/.Trash/a")), drives: [], userHome: "/Users/t")
+    check(trash.map { $0.title } == ["This Mac", "Trash", "a"], "the Trash is shown by name")
+}
 do {    // protection
     let t = freshFolder(), c = t.appendingPathComponent("C")
     let inside = write("x", c.appendingPathComponent("x.txt"))

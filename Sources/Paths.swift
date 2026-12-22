@@ -47,6 +47,8 @@ enum Paths {
         var title: String
         if let drive = drive(for: path, in: drives) {
             (base, title) = (drive.path, drive.title)
+        } else if path == userHome + "/.Trash" || FileOps.isInside(path, userHome + "/.Trash") {
+            (base, title) = (userHome + "/.Trash", "Trash")
         } else if path == userHome || FileOps.isInside(path, userHome) {
             (base, title) = (userHome, (userHome as NSString).lastPathComponent)
         } else if path.hasPrefix("/Volumes/"), let name = parts(of: path, below: "/Volumes").first {

@@ -49,6 +49,45 @@ press 'keystroke "Music"'
 press 'key code 36'
 expect "a new folder can be named straight away" "$HOME/D/Music"
 picture 6-end
+
+# The same with the mouse. The window is put in a known place first.
+xcrun swiftc "$(dirname "$0")/mouse.swift" -o /tmp/mouse
+mouse() { /tmp/mouse "$@"; sleep 1.5; }
+screencapture -x /tmp/pic.png && sips -s format png -Z 640 /tmp/pic.png --out "$HOME/C/Projects/Picture.png" >/dev/null
+mkdir -p "$HOME/C/Projects/Archive"; echo "one" > "$HOME/C/Projects/Letter.txt"
+quit() { pkill -x MyMacExplorer || true; sleep 2; }
+place() { osascript -e 'tell application "System Events" to tell process "MyMacExplorer" to tell window 1' -e 'set position to {40, 60}' -e 'set size to {940, 560}' -e 'end tell'; sleep 1; }
+quit; defaults write "$ID" viewMode large; defaults write "$ID" showPreview -bool true
+open -a "$APP" "$HOME/C/Projects"; sleep 4; place
+press 'keystroke "picture"'
+picture 8-icons
+quit; defaults write "$ID" viewMode details; defaults write "$ID" showPreview -bool false
+open -a "$APP" "$HOME/C/Projects"; sleep 4; place
+# Rows: Archive, Website, Letter.txt, Picture.png, each 28 high.
+ROW=$((60 + 40 + 45 + 38 + 28 + 14)); X=360
+mouse right $X $((ROW + 56))
+picture 9-menu
+press 'key code 53'
+mouse drag $X $((ROW + 56)) $X $ROW
+expect "dragging a file onto a folder moves it" "$HOME/C/Projects/Archive/Letter.txt"
+picture 10-dragged
+press 'keystroke "z" using command down'
+expect "and undo brings it back" "$HOME/C/Projects/Letter.txt"
+mouse click 925 $((60 + 40 + 45 + 19))
+picture 11-tidy
+press 'key code 36'
+expect "Tidy Up sorts the picture" "$HOME/C/Projects/Images/Picture.png"
+expect "and the letter" "$HOME/C/Projects/Documents/Letter.txt"
+press 'keystroke "z" using command down'
+expect "undo brings both back" "$HOME/C/Projects/Letter.txt"
+mouse double $X $ROW
+picture 12-opened
+press 'key code 51'
+press 'keystroke "letter"'
+press 'key code 51 using command down'
+gone "delete" "$HOME/C/Projects/Letter.txt"
+open -a "$APP" "$HOME/.Trash"
+picture 13-trash
 ls -lde "$HOME/C" "$HOME/D"
 # What Finder does when it is told to delete C.
 osascript -e 'with timeout of 8 seconds' -e 'tell application "Finder" to delete (POSIX file "'"$HOME"'/C" as alias)' -e 'end timeout' || true

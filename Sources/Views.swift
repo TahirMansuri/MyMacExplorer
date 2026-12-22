@@ -31,6 +31,7 @@ struct ExplorerWindow: View {
 struct BrowserPane: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: BrowserTab
+    @ObservedObject private var library = Library.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,6 +46,9 @@ struct BrowserPane: View {
                 }
                 .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor))
+                if library.showPreview, tab.folder != nil {
+                    PreviewPane(tab: tab).frame(minWidth: 190, idealWidth: 240, maxWidth: 340)
+                }
             }
             Divider()
             StatusRow(tab: tab)
@@ -227,9 +231,10 @@ struct CommandRow: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: BrowserTab
     @ObservedObject private var worker = Worker.shared
+    @ObservedObject private var library = Library.shared
 
     var body: some View {
-        let inFolder = tab.folder != nil
+        let inFolder = tab.folder != nil && !tab.isTrash
         let some = !tab.selection.isEmpty
         HStack(spacing: 2) {
             Menu {
@@ -241,8 +246,8 @@ struct CommandRow: View {
             IconButton("scissors", "Cut (⌘X)") { browser.copy(cutting: true) }.disabled(!some)
             IconButton("doc.on.doc", "Copy (⌘C)") { browser.copy() }.disabled(!some)
             IconButton("doc.on.clipboard", "Paste (⌘V)") { browser.paste() }.disabled(!inFolder)
-            IconButton("pencil", "Rename (F2)") { tab.renaming = tab.selection.first }.disabled(tab.selection.count != 1)
-            IconButton("trash", "Delete (⌘⌫)") { browser.trash() }.disabled(!some)
+            IconButton("pencil", "Rename (F2)") { tab.renaming = tab.selection.first }.disabled(tab.selection.count != 1 || tab.isTrash)
+            IconButton("trash", "Delete (⌘⌫)") { browser.trash() }.disabled(!some || tab.isTrash)
             IconButton("arrow.uturn.backward", worker.history.last.map { "Undo " + $0.name } ?? "Undo") { worker.undo() }
                 .disabled(worker.history.isEmpty)
             Divider().frame(height: 18)
@@ -260,9 +265,22 @@ struct CommandRow: View {
                 }
                 .pickerStyle(.inline)
             } label: { Label("Sort", systemImage: "arrow.up.arrow.down") }
-                .menuStyle(.borderlessButton).fixedSize().disabled(!inFolder).padding(.horizontal, 6)
+                .menuStyle(.borderlessButton).fixedSize().disabled(tab.folder == nil).padding(.horizontal, 6)
+            Menu {
+                Picker("View", selection: $library.viewMode) {
+                    ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Toggle("Preview Pane", isOn: $library.showPreview)
+                Toggle("Hidden Files", isOn: $library.showHidden)
+            } label: { Label("View", systemImage: "square.grid.2x2") }
+                .menuStyle(.borderlessButton).fixedSize().disabled(tab.folder == nil).padding(.horizontal, 6)
             Spacer()
-            if let folder = tab.folder {
+            if tab.isTrash {
+                Button { browser.putBack() } label: { Label("Put Back", systemImage: "arrow.uturn.backward") }.disabled(!some)
+                Button { browser.emptyTrash() } label: { Label("Empty Trash…", systemImage: "trash.slash") }.disabled(tab.items.isEmpty)
+            } else if let folder = tab.folder {
                 Button { browser.tidying = folder } label: { Label("Tidy Up…", systemImage: "wand.and.stars") }
                     .help("Sort the loose files here into folders by kind")
             }
@@ -288,7 +306,12 @@ struct StatusRow: View {
             }
             Spacer()
             if let title = worker.running.first {
-                ProgressView().controlSize(.small)
+                if let progress = worker.progress {
+                    ProgressView(value: progress).frame(width: 140)
+                    Text("\(Int(progress * 100))%").monospacedDigit()
+                } else {
+                    ProgressView().controlSize(.small)
+                }
                 Text(title).lineLimit(1)
             } else if tab.isLoading {
                 ProgressView().controlSize(.small)
@@ -327,11 +350,7 @@ struct SidePanel: View {
                     TreeRow(title: drive.title, symbol: "internaldrive", url: drive.url, depth: 1, tab: tab, browser: browser)
                 }
                 Divider().padding(.vertical, 8)
-                SideRow(title: "Trash", symbol: "trash", isCurrent: false) {
-                    // Only Finder may list the Trash without extra permission.
-                    NSWorkspace.shared.open(library.userHome.appendingPathComponent(".Trash"))
-                }
-                .help("Opens in Finder")
+                SideRow(title: "Trash", symbol: "trash", isCurrent: tab.isTrash) { tab.go(.folder(library.trash)) }
             }
             .padding(8)
         }
@@ -463,6 +482,13 @@ struct HomeView: View {
                             SpaceBar(title: disk.name, used: disk.total - disk.free, total: disk.total,
                                      note: "\(sizeText(disk.free)) free of \(sizeText(disk.total))")
                         }
+                        .overlay(alignment: .topTrailing) {
+                            if disk.canEject { IconButton("eject", "Eject \(disk.name)") { library.eject(disk) } }
+                        }
+                        .contextMenu {
+                            Button("Open in New Tab") { browser.newTab(.folder(disk.url)) }
+                            if disk.canEject { Button("Eject") { library.eject(disk) } }
+                        }
                     }
                 }
             }
@@ -590,18 +616,26 @@ struct SpaceBar: View {
 struct FolderView: View {
     let browser: Browser
     @ObservedObject var tab: BrowserTab
+    @ObservedObject private var library = Library.shared
 
     var body: some View {
         ZStack(alignment: tab.items.isEmpty ? .center : .bottom) {
-            FileTable(tab: tab, browser: browser)
+            if let side = library.viewMode.side {
+                FileGrid(tab: tab, browser: browser, side: side)
+            } else {
+                FileTable(tab: tab, browser: browser)
+            }
             if let message = tab.message {
                 VStack(spacing: 10) {
                     Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     if tab.isDenied {
                         Button("Open Privacy Settings") {
-                            let address = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
-                            if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+                            let pane = tab.isTrash ? "Privacy_AllFiles" : "Privacy_FilesAndFolders"
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
+                                NSWorkspace.shared.open(url)
+                            }
                         }
+                        if tab.isTrash { Button("Open the Trash in Finder") { NSWorkspace.shared.open(library.trash) } }
                     }
                 }
                 .padding(12)
@@ -610,6 +644,52 @@ struct FolderView: View {
                 .allowsHitTesting(tab.isDenied)
             }
         }
+    }
+}
+
+/// A large picture and the main facts of the selected item.
+struct PreviewPane: View {
+    @ObservedObject var tab: BrowserTab
+    @State private var picture: NSImage?
+    @State private var shown = ""
+
+    var body: some View {
+        let items = tab.selected
+        VStack(alignment: .leading, spacing: 10) {
+            if items.count == 1, let item = items.first {
+                Image(nsImage: shown == item.id ? picture ?? icon(item) : icon(item))
+                    .resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 220)
+                Text(item.name).font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Group {
+                    Text(item.kind)
+                    if let size = item.size { Text(sizeText(size)) }
+                    if let date = item.modified { Text("Modified \(date.formatted(date: .abbreviated, time: .shortened))") }
+                }
+                .foregroundStyle(.secondary)
+            } else {
+                Text(items.isEmpty ? "Select a file to preview it." : "\(items.count) items selected")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear(perform: load)
+        .onChange(of: tab.selection) { load() }
+    }
+
+    private func icon(_ item: FileItem) -> NSImage {
+        let image = NSWorkspace.shared.icon(forFile: item.url.path)
+        image.size = NSSize(width: 128, height: 128)
+        return image
+    }
+
+    private func load() {
+        guard tab.selection.count == 1, let item = tab.selected.first else { return }
+        shown = item.id
+        picture = nil
+        Thumbnails.load(item, side: 320) { if shown == item.id { picture = $0 } }
     }
 }
 

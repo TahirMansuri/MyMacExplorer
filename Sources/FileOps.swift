@@ -267,6 +267,33 @@ enum FileOps {
         return problems
     }
 
+    /// Moves items out of the Trash to where they were. A folder that is gone is made again,
+    /// and an item gets a number if its old name has been taken.
+    static func putBack(_ items: [(inTrash: URL, original: URL)]) -> Outcome {
+        var outcome = Outcome()
+        for item in items {
+            let folder = item.original.deletingLastPathComponent()
+            do {
+                if !exists(folder) { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+                let destination = freeName(item.original.lastPathComponent, in: folder, isFolder: isPlainFolder(item.inTrash))
+                try files.moveItem(at: item.inTrash, to: destination)
+                outcome.changes.append(.moved(from: item.inTrash, to: destination))
+            } catch {
+                outcome.problems.append("“\(item.original.lastPathComponent)”: \(error.localizedDescription)")
+            }
+        }
+        return outcome
+    }
+
+    /// Stays the same when an item is moved or renamed on its disk.
+    static func fileNumber(_ url: URL) -> UInt64? {
+        return (try? files.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? UInt64
+    }
+
+    static func freeBytes(_ url: URL) -> Int64? {
+        return ((try? files.attributesOfFileSystem(forPath: url.path))?[.systemFreeSize] as? NSNumber)?.int64Value
+    }
+
     // MARK: Protection
 
     /// The rule that macOS puts on Documents and Desktop. The folder itself cannot be deleted,

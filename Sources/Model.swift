@@ -61,6 +61,29 @@ struct SortOrder: Equatable {
 
 func sizeText(_ bytes: Int64) -> String { return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 
+enum ViewMode: String, CaseIterable, Identifiable {
+    case details, medium, large, huge
+
+    var id: String { return rawValue }
+    var title: String {
+        switch self {
+        case .details: return "Details"
+        case .medium: return "Medium Icons"
+        case .large: return "Large Icons"
+        case .huge: return "Extra Large Icons"
+        }
+    }
+    /// The size of a picture; nil for the list.
+    var side: CGFloat? {
+        switch self {
+        case .details: return nil
+        case .medium: return 56
+        case .large: return 104
+        case .huge: return 200
+        }
+    }
+}
+
 // MARK: - Drives, pinned folders and settings
 
 @MainActor
@@ -72,6 +95,7 @@ final class Library: ObservableObject {
         let name: String
         let total: Int64
         let free: Int64
+        let canEject: Bool
         var id: String { return url.path }
     }
 
@@ -83,10 +107,13 @@ final class Library: ObservableObject {
             NotificationCenter.default.post(name: .filesChanged, object: nil)
         }
     }
+    @Published var viewMode: ViewMode { didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "viewMode") } }
+    @Published var showPreview: Bool { didSet { UserDefaults.standard.set(showPreview, forKey: "showPreview") } }
     @Published private(set) var used: [String: Int64] = [:]     // by drive path
     @Published private(set) var disks: [Disk] = []
 
     let userHome = FileManager.default.homeDirectoryForCurrentUser
+    var trash: URL { return userHome.appendingPathComponent(".Trash", isDirectory: true) }
     private var measuredAt: [String: Date] = [:]
     private var measuring: Set<String> = []
 
@@ -95,6 +122,13 @@ final class Library: ObservableObject {
         drives = store.data(forKey: "drives").flatMap { try? JSONDecoder().decode([Drive].self, from: $0) } ?? []
         pins = store.stringArray(forKey: "pins") ?? []
         showHidden = store.bool(forKey: "showHidden")
+        viewMode = store.string(forKey: "viewMode").flatMap(ViewMode.init) ?? .details
+        showPreview = store.bool(forKey: "showPreview")
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { Library.shared.refreshDisks() }
+            }
+        }
         refreshDisks()
         protectDrives()
     }
@@ -163,7 +197,8 @@ final class Library: ObservableObject {
 
     func refreshDisks() {
         let keys: Set<URLResourceKey> = [.volumeNameKey, .volumeTotalCapacityKey,
-                                         .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]
+                                         .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+                                         .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsInternalKey]
         let list = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys),
                                                          options: .skipHiddenVolumes) ?? []
         disks = list.compactMap { url in
@@ -171,7 +206,21 @@ final class Library: ObservableObject {
                   total > 0 else { return nil }
             var free = values.volumeAvailableCapacityForImportantUsage ?? 0
             if free <= 0 { free = Int64(values.volumeAvailableCapacity ?? 0) }
-            return Disk(url: url, name: values.volumeName ?? url.lastPathComponent, total: Int64(total), free: free)
+            return Disk(url: url, name: values.volumeName ?? url.lastPathComponent, total: Int64(total), free: free,
+                        canEject: url.path != "/" && (values.volumeIsEjectable == true || values.volumeIsRemovable == true
+                                                      || values.volumeIsInternal != true))
+        }
+    }
+
+    func eject(_ disk: Disk) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var problem: String?
+            do { try NSWorkspace.shared.unmountAndEjectDevice(at: disk.url) } catch { problem = error.localizedDescription }
+            let result = problem
+            DispatchQueue.main.async {
+                self.refreshDisks()
+                if let text = result { showProblems(["“\(disk.name)” could not be ejected. \(text)"]) }
+            }
         }
     }
 
@@ -242,6 +291,31 @@ extension Notification.Name {
     static let openFolders = Notification.Name("openFolders")
 }
 
+// MARK: - Trash
+
+/// Where deleted items came from, so that they can be put back even after the app was closed.
+@MainActor
+enum TrashLog {
+    private static let key = "trashLog"
+
+    static func record(_ changes: [Change]) {
+        var log = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        for case .trashed(let original, let inTrash) in changes {
+            // The file number tells a later item with the same name apart from this one.
+            if let number = FileOps.fileNumber(inTrash) { log[inTrash.path] = "\(number)|" + original.path }
+        }
+        if log.count > 2000 { log = log.filter { FileOps.exists(URL(fileURLWithPath: $0.key)) } }
+        UserDefaults.standard.set(log, forKey: key)
+    }
+
+    static func original(of url: URL) -> URL? {
+        guard let entry = (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[url.path],
+              let bar = entry.firstIndex(of: "|"), let number = FileOps.fileNumber(url),
+              entry[..<bar] == String(number) else { return nil }
+        return URL(fileURLWithPath: String(entry[entry.index(after: bar)...]))
+    }
+}
+
 // MARK: - Running changes
 
 /// Runs changes one after another in the background and remembers them for Undo.
@@ -250,7 +324,10 @@ final class Worker: ObservableObject {
     static let shared = Worker()
     @Published private(set) var running: [String] = []
     @Published private(set) var history: [(name: String, changes: [Change])] = []
+    /// How much of a copy to another disk is done, from 0 to 1.
+    @Published private(set) var progress: Double?
     private let queue = DispatchQueue(label: "files", qos: .userInitiated)
+    private var progressTimer: Timer?
 
     func run(_ title: String, undoName: String, _ work: @escaping () -> Outcome,
              done: @escaping (Outcome) -> Void = { _ in }) {
@@ -259,12 +336,31 @@ final class Worker: ObservableObject {
             let outcome = work()
             DispatchQueue.main.async {
                 self.finish(title)
+                TrashLog.record(outcome.changes)
                 if !outcome.changes.isEmpty {
                     self.history.append((undoName, outcome.changes))
                     if self.history.count > 50 { self.history.removeFirst() }
                 }
                 done(outcome)
                 showProblems(outcome.problems)
+            }
+        }
+    }
+
+    /// Watches the free space of the target disk shrink; the system does not report copying itself.
+    func watchProgress(of sources: [URL], to folder: URL) {
+        guard progressTimer == nil, let start = FileOps.freeBytes(folder) else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let total = sources.compactMap { FileOps.measure($0)?.bytes }.reduce(0, +)
+            DispatchQueue.main.async {
+                guard total > 20_000_000, !self.running.isEmpty, self.progressTimer == nil else { return }
+                self.progress = 0
+                self.progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+                    MainActor.assumeIsolated {
+                        guard let free = FileOps.freeBytes(folder) else { return }
+                        self.progress = min(0.99, max(self.progress ?? 0, Double(start - free) / Double(total)))
+                    }
+                }
             }
         }
     }
@@ -287,6 +383,11 @@ final class Worker: ObservableObject {
 
     private func finish(_ title: String) {
         if let index = running.firstIndex(of: title) { running.remove(at: index) }
+        if running.isEmpty {
+            progressTimer?.invalidate()
+            progressTimer = nil
+            progress = nil
+        }
         NotificationCenter.default.post(name: .filesChanged, object: nil)
         Library.shared.refreshDisks()
         Library.shared.measure(force: true)
@@ -340,6 +441,7 @@ func transferFiles(_ sources: [URL], to folder: URL, move: Bool, done: @escaping
         // An item that appeared after the question was asked gets a number instead.
         FileOps.transfer(sources, to: folder, move: move) { choices[$0.path] ?? .keepBoth }
     }, done: done)
+    if !FileOps.onSameVolume(sources[0], folder) { Worker.shared.watchProgress(of: sources, to: folder) }
 }
 
 // MARK: - Tabs
@@ -384,6 +486,10 @@ final class BrowserTab: ObservableObject, Identifiable {
                             userHome: Library.shared.userHome.path).last?.title ?? "This Mac"
     }
     var folder: URL? { return location.url }
+    var isTrash: Bool {
+        let trash = Library.shared.trash.path
+        return folder.map { $0.path == trash || FileOps.isInside($0.path, trash) } ?? false
+    }
     var isSearching: Bool { return !search.trimmingCharacters(in: .whitespaces).isEmpty && folder != nil }
     var selected: [FileItem] { return items.filter { selection.contains($0.id) } }
 
@@ -506,11 +612,13 @@ final class BrowserTab: ObservableObject, Identifiable {
         message = nil
         if let error = problem as NSError? {
             isDenied = error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoPermissionError
-            message = isDenied ? "My Mac Explorer is not allowed to open this folder." : error.localizedDescription
+            message = isDenied && isTrash
+                ? "macOS shows the Trash only to apps with Full Disk Access.\nTurn it on for My Mac Explorer, then open the app again."
+                : isDenied ? "My Mac Explorer is not allowed to open this folder." : error.localizedDescription
         } else if limited {
             message = "Showing the first \(found.count) results. Type more of the name to narrow them down."
         } else if found.isEmpty {
-            message = isSearching ? "Nothing found." : "This folder is empty."
+            message = isSearching ? "Nothing found." : isTrash ? "The Trash is empty." : "This folder is empty."
         }
         let present = Set(found.map { $0.id })
         selection.formIntersection(present)
@@ -604,7 +712,7 @@ final class Browser: ObservableObject {
 
     func paste(into target: URL? = nil) {
         let urls = Clipboard.urls
-        guard let folder = target ?? tab.folder, !urls.isEmpty else {
+        guard let folder = target ?? tab.folder, !urls.isEmpty, !tab.isTrash else {
             NSSound.beep()
             return
         }
@@ -616,9 +724,57 @@ final class Browser: ObservableObject {
         }
     }
 
+    func putBack() {
+        let items = tab.selected
+        let known = items.compactMap { item in TrashLog.original(of: item.url).map { (inTrash: item.url, original: $0) } }
+        let missing = items.count - known.count
+        if known.isEmpty {
+            if missing > 0 {
+                showProblems(["It was not deleted with My Mac Explorer, so its old place is unknown. Use Put Back in Finder, or cut it and paste it where you want it."])
+            }
+            return
+        }
+        Worker.shared.run("Putting back…", undoName: "Put Back", {
+            var outcome = FileOps.putBack(known)
+            if missing > 0 { outcome.problems.append("\(missing) of the items were not deleted with My Mac Explorer. Use Put Back in Finder for them.") }
+            return outcome
+        })
+    }
+
+    /// The only thing in the app that deletes for good. Finder does it, after a question here.
+    func emptyTrash() {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Delete everything in the Trash for good?"
+        alert.informativeText = "You cannot undo this."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Empty Trash").hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        Worker.shared.run("Emptying the Trash…", undoName: "", {
+            var outcome = Outcome()
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", "tell application \"Finder\" to empty trash"]
+            process.standardError = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+                if process.terminationStatus != 0 { outcome.problems.append("Finder did not empty the Trash. You can empty it in Finder.") }
+            } catch {
+                outcome.problems.append(error.localizedDescription)
+            }
+            return outcome
+        })
+    }
+
     func trash() {
         let urls = tab.selected.map { $0.url }
         guard !urls.isEmpty else { return }
+        if tab.isTrash {
+            showProblems(["These items are already in the Trash. Use Empty Trash to delete them for good."])
+            return
+        }
         if urls.contains(where: { url in library.drives.contains { $0.path == url.path || FileOps.isInside($0.path, url.path) } }) {
             showProblems(["This would delete your C or D drive. Delete the items inside it instead."])
             return
@@ -644,7 +800,7 @@ final class Browser: ObservableObject {
     func newTextFile() { create { FileOps.newTextFile(in: $0) } }
 
     private func create(_ make: @escaping (URL) -> Outcome) {
-        guard let folder = tab.folder else { return }
+        guard let folder = tab.folder, !tab.isTrash else { return }
         let place = tab
         Worker.shared.run("Creating…", undoName: "New Item", { make(folder) }) { outcome in
             place.reveal(outcome.results, rename: true)

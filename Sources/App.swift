@@ -72,6 +72,12 @@ struct ExplorerCommands: Commands {
         CommandGroup(before: .toolbar) {
             Toggle("Show Hidden Files", isOn: $library.showHidden)
                 .keyboardShortcut(".", modifiers: [.command, .shift])
+            Picker("View", selection: $library.viewMode) {
+                ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Toggle("Show Preview Pane", isOn: $library.showPreview)
+                .keyboardShortcut("p", modifiers: [.command, .option])
             Button("Refresh") { browser?.tab.reload() }.keyboardShortcut("r")
             Divider()
         }
